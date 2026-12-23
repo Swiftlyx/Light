@@ -7,10 +7,10 @@
 <meta name="theme-color" content="#FFF9ED" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130D" media="(prefers-color-scheme: dark)">
 <meta name="format-detection" content="telephone=no">
-<meta name="description" content="Графік відключень ДТЕК для групи 6.1: що зараз, сьогодні, завтра й на тиждень.">
-<meta property="og:title" content="Світло · група 6.1">
-<meta property="og:description" content="Графік відключень ДТЕК для групи 6.1: що зараз, сьогодні, завтра й на тиждень.">
-<title>Світло · група 6.1</title>
+<meta name="description" content="Графіки відключень світла для Києва й 20 областей: що зараз, сьогодні, завтра й на тиждень.">
+<meta property="og:title" content="Світло">
+<meta property="og:description" content="Графіки відключень світла для Києва й 20 областей: що зараз, сьогодні, завтра й на тиждень.">
+<title>Світло</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='14' fill='%23F6E47E'/%3E%3Cpath d='M27 6 13 27h9l-3 15 15-22h-9l2-14z' fill='%23201C00'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -457,6 +457,14 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 .section__body { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 28px; background: var(--surface-container-low); }
 .section__text { color: var(--on-surface-variant); }
 .section__text a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.picker__title { font: 500 14px/20px var(--font); letter-spacing: 0.1px; color: var(--on-surface-variant); }
+.connected__gap { flex: 1 1 0; }
+/* A native select: phones open their own full-height picker for the long list of regions. */
+.select { position: relative; display: block; }
+.select__label { position: absolute; top: -8px; left: 12px; padding: 0 4px; background: var(--surface-container-low); font: 400 12px/16px var(--font); letter-spacing: 0.4px; color: var(--on-surface-variant); }
+.select select { width: 100%; height: 56px; padding: 0 44px 0 16px; border: 1px solid var(--outline); border-radius: 4px; background: transparent; color: var(--on-surface); font: 400 16px/24px var(--font); letter-spacing: 0.5px; appearance: none; -webkit-appearance: none; }
+.select option { background: var(--surface-container); color: var(--on-surface); }
+.select::after { content: ""; position: absolute; right: 20px; top: 26px; border: 5px solid transparent; border-top-color: var(--on-surface-variant); pointer-events: none; }
 .picker { display: flex; flex-direction: column; gap: 6px; }
 /* Connected button group: outer corners round, inner corners small, the checked button fully round. */
 .connected { display: flex; gap: 2px; }
@@ -542,8 +550,8 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 <div id="app">
   <div class="nojs">
     <header class="appbar"><div class="appbar__row"><div class="appbar__titles">
-      <h1 class="appbar__title">Світло · група 6.1</h1>
-      <p class="appbar__subtitle">Графік відключень ДТЕК</p>
+      <h1 class="appbar__title">Світло</h1>
+      <p class="appbar__subtitle">Графіки відключень</p>
     </div></div></header>
     <main class="list">
       <div class="notice notice--warning">
@@ -562,19 +570,45 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   'use strict';
 
   const CONFIG = {
+    defaultRegion: 'kyiv-region',
     defaultGroup: 'GPV6.1',
-    // Public mirror that copies the DTEK Kyiv region schedule every few minutes. The DTEK site itself
-    // cannot be read from a browser page: it sends no CORS headers and is behind a bot check.
-    mirrorUrl: 'https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json',
-    mirrorRepo: 'https://github.com/Baskerville42/outage-data-ua',
-    siteUrl: 'https://www.dtek-krem.com.ua/ua/shutdowns',
+    // Public mirror that copies the operators' schedules every few minutes, one file per region. Neither
+    // the DTEK sites nor YASNO can be read from a browser page: they send no CORS headers.
+    mirrorBase: 'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/',
+    mirrorRepo: 'https://github.com/uapowerguardkit/outage-data-ua',
+    appUrl: 'https://github.com/Swiftlyx/Light/releases/latest',
     // The mirror's CDN caches for about 5 minutes, so polling faster brings nothing new.
     refreshMs: 5 * 60 * 1000,
     fetchTimeoutMs: 20 * 1000,
-    mirrorStaleMs: 60 * 60 * 1000,
     historyDays: 60,
   };
-  const KEY = { cache: 'svitlo.cache.v1', group: 'svitlo.group', theme: 'svitlo.theme', history: 'svitlo.history.v1' };
+  const KEY = { cache: 'svitlo.cache.v2', place: 'svitlo.place', theme: 'svitlo.theme', history: 'svitlo.history.v1' };
+
+  // Regions of the mirror, as in android data/Place.kt; site is set where DTEK is the operator.
+  const dtek = (name) => `https://www.dtek-${name}.com.ua/ua/shutdowns`;
+  const REGIONS = {
+    'kyiv': { title: 'Київ', site: dtek('kem') },
+    'kyiv-region': { title: 'Київщина', site: dtek('krem') },
+    'dnipro': { title: 'Дніпропетровщина', site: dtek('dnem') },
+    'odesa': { title: 'Одещина', site: dtek('oem') },
+    'volyn': { title: 'Волинь' },
+    'zhytomyr': { title: 'Житомирщина' },
+    'zakarpattia': { title: 'Закарпаття' },
+    'zaporizhzhia': { title: 'Запорізька область' },
+    'ivano-frankivsk': { title: 'Івано-Франківщина' },
+    'kirovohrad': { title: 'Кіровоградщина' },
+    'lviv': { title: 'Львівщина' },
+    'mykolaiv': { title: 'Миколаївщина' },
+    'poltava': { title: 'Полтавщина' },
+    'rivne': { title: 'Рівненщина' },
+    'sumy': { title: 'Сумщина' },
+    'ternopil': { title: 'Тернопільщина' },
+    'kharkiv': { title: 'Харківщина' },
+    'khmelnytskyi': { title: 'Хмельниччина' },
+    'cherkasy': { title: 'Черкащина' },
+    'chernivtsi': { title: 'Чернівеччина' },
+    'chernihiv': { title: 'Чернігівщина' },
+  };
 
   // Material Symbols Rounded paths (viewBox 0 -960 960 960), the same drawables as the Android app.
   const ICON = {
@@ -635,9 +669,14 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     return `<svg class="icon${cls ? ` ${cls}` : ''}" viewBox="0 -960 960 960" aria-hidden="true" focusable="false"><path d="${ICON[name]}"/></svg>`;
   }
 
+  // "6.1" for plain queues; the source's own name ("ЦЕК 1.1") for the others.
   function groupLabel(group) {
-    return String(group).replace(/^GPV/i, '');
+    const name = String(state.json?.preset?.sch_names?.[group] || '').trim().replace(/^Черга\s*/i, '');
+    return name || (/^GPV100\d\./.test(group) ? `ЦЕК ${group.slice(6)}` : String(group).replace(/^GPV/i, ''));
   }
+
+  const region = () => REGIONS[state.region];
+  const operator = () => (region().site ? 'ДТЕК' : 'обленерго');
 
   // ---------- Time (Kyiv wall clock) ----------
 
@@ -683,6 +722,8 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   }
 
   const clock = (ms) => (ms ? clockFmt.format(new Date(ms)) : '—');
+  // With the date when it is not today: some operators change the schedule once in days.
+  const clockDay = (ms) => (ms && kyivParts(new Date(ms)).ymd !== kyivParts(new Date()).ymd ? `${stampFmt.format(new Date(ms))}, ` : '') + clock(ms);
   const dateLabel = (ymd) => dayFullFmt.format(ymdToUtcDate(ymd));
   const dayMonth = (ymd) => dayMonthFmt.format(ymdToUtcDate(ymd));
 
@@ -852,11 +893,14 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 
   // Keeps only what the page uses from the mirror response.
   function trimMirror(json) {
+    // Some operators publish no version of their own; the time the mirror saw the change stands in for it.
+    const seen = Date.parse(json.lastUpdated || '');
+    const stamp = seen ? `${stampFmt.format(new Date(seen))}.${kyivParts(new Date(seen)).ymd.slice(0, 4)} ${clock(seen)}` : '';
     return {
       lastUpdated: json.lastUpdated || '',
       lastUpdateStatus: json.lastUpdateStatus || null,
       attention: json.attention?.text ? { text: String(json.attention.text) } : null,
-      fact: { update: json.fact?.update || '', data: json.fact?.data || {} },
+      fact: { update: json.fact?.update || stamp, data: json.fact?.data || {} },
       preset: { data: json.preset?.data || {}, sch_names: json.preset?.sch_names || {} },
     };
   }
@@ -865,7 +909,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     return Boolean(entry && entry.json && entry.json.fact && entry.json.fact.data && entry.json.preset);
   }
 
-  // The newest DTEK version wins; on equal versions, the later download.
+  // The newest version wins; on equal versions, the later download.
   function newer(a, b) {
     if (!isValidEntry(b)) return isValidEntry(a) ? a : null;
     if (!isValidEntry(a)) return b;
@@ -882,18 +926,29 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       const slots = data[ts]?.[group];
       if (slots) days[ts] = slots;
     }
-    return { update: json?.fact?.update || '', days, preset: json?.preset?.data?.[group] || null };
+    // Regions without a weekly template publish empty days, and queues without one a week of "yes":
+    // a placeholder, not a promise of power.
+    const preset = json?.preset?.data?.[group];
+    const hasPreset = preset && Object.values(preset).some((day) => Object.values(day || {}).some((code) => code !== 'yes'));
+    return { update: json?.fact?.update || '', days, preset: hasPreset ? preset : null };
   }
 
   function groupList(json) {
-    const names = json?.preset?.sch_names || {};
-    const keys = Object.keys(names).length ? Object.keys(names) : Object.keys(json?.preset?.data || {});
-    return keys.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    const published = new Set(Object.values(json?.fact?.data || {}).flatMap((groups) => Object.keys(groups || {})));
+    const all = [...new Set([...published, ...Object.keys(json?.preset?.data || {})])];
+    // The template still lists queues the operator has abolished (1.2 to 6.2 in Kyiv); a supplier with
+    // no published schedule at all (ЦЕК) is kept.
+    const suppliers = new Set([...published].map((g) => groupPrefix(g)));
+    return all.filter((g) => published.has(g) || !suppliers.has(groupPrefix(g)))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   }
 
+  // Words before the number ("ЦЕК"), empty for plain queues.
+  const groupPrefix = (group) => (/^GPV100\d\./.test(group) ? 'ЦЕК' : '');
+
+  // lastUpdated marks the last change of the schedule, not the last check, so its age says nothing.
   function mirrorStatusOf(json) {
-    const age = Date.now() - Date.parse(json.lastUpdated || '');
-    return json.lastUpdateStatus?.ok === false || !(age <= CONFIG.mirrorStaleMs) ? 'stale' : 'ok';
+    return json.lastUpdateStatus?.ok === false ? 'stale' : 'ok';
   }
 
   function errorText(e) {
@@ -912,9 +967,16 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     const oldest = addDaysYmd(kyivParts(new Date()).ymd, -CONFIG.historyDays);
     const at = state.fetchedAt || Date.now();
     let changed = false;
-    for (const group of groupList(state.json)) {
-      const sched = groupSchedule(state.json, group);
-      const list = Array.isArray(all[group]) ? all[group] : [];
+    // Versions stored before regions existed are keyed by the bare group of the Kyiv region.
+    for (const key of Object.keys(all).filter((k) => !k.includes('/'))) {
+      all[`kyiv-region/${key}`] = all[`kyiv-region/${key}`] || all[key];
+      delete all[key];
+      changed = true;
+    }
+    {
+      const place = placeKey();
+      const sched = groupSchedule(state.json, state.group);
+      const list = Array.isArray(all[place]) ? all[place] : [];
       const latest = {};
       for (const e of list) if (!latest[e.date] || e.recordedAt >= latest[e.date].recordedAt) latest[e.date] = e;
       const byDate = daysByYmd(sched);
@@ -926,7 +988,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       }
       const kept = list.filter((e) => e.date >= oldest && typeof e.halves === 'string' && e.halves.length === 48);
       if (kept.length !== list.length) changed = true;
-      all[group] = kept;
+      all[place] = kept;
     }
     if (changed) store.set(KEY.history, all);
   }
@@ -939,12 +1001,17 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     mirror: { status: 'idle', message: '', checkedAt: 0, lastUpdated: '' },
     busy: false,
     lastAttemptAt: 0,
+    region: CONFIG.defaultRegion,
     group: CONFIG.defaultGroup,
+    // False until the visitor picks a group; the defaults are only a starting point.
+    chosen: false,
     theme: 'system',
     route: 'main',
     // Last rendered hero state; the shape animates in only when it changes.
     heroState: null,
   };
+
+  const placeKey = () => `${state.region}/${state.group}`;
 
   function viewContext(at, snapshot, liveUrl) {
     const now = kyivParts(at);
@@ -1100,20 +1167,27 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       const action = c.liveUrl ? `<a class="btn btn--tonal" href="${esc(c.liveUrl)}">Відкрити актуальний графік</a>` : '';
       html += noticeHtml('', 'history', `Знімок на ${when}`, lines, action);
     }
+    if (c.live && !state.chosen) {
+      html += noticeHtml('success', 'info', 'Оберіть свою групу',
+        [`Зараз показано: ${region().title}, група ${groupLabel(state.group)}.`],
+        '<button class="btn btn--filled press" type="button" data-act="settings">Обрати</button>');
+    }
     if (!state.json && !state.busy) {
       html += noticeHtml('error', 'cloud_off', 'Не вдалося отримати графік',
         ['Немає зв’язку з джерелом даних. Перевірте інтернет.'],
         c.live ? '<button class="btn btn--tonal press" type="button" data-act="refresh">Спробувати ще раз</button>' : '');
     }
     if (state.json && state.mirror.status === 'stale') {
-      const at = state.json.lastUpdated ? clock(Date.parse(state.json.lastUpdated)) : '—';
-      html += noticeHtml('warning', 'history', 'Дзеркало давно не оновлювалося',
-        [`Останнє оновлення о ${at}. Графік на сайті ДТЕК міг змінитися.`],
-        `<a class="btn btn--filled press" href="${CONFIG.siteUrl}" target="_blank" rel="noopener">Звірити із сайтом ДТЕК</a>`);
+      const at = state.json.lastUpdated ? clockDay(Date.parse(state.json.lastUpdated)) : '—';
+      html += noticeHtml('warning', 'history', 'Дзеркало не змогло оновитися',
+        [`Графік отримано ${at}. Відтоді ${operator()} міг його змінити.`],
+        region().site ? `<a class="btn btn--filled press" href="${region().site}" target="_blank" rel="noopener">Звірити із сайтом ДТЕК</a>` : '');
     }
     const attention = state.json?.attention?.text;
     if (attention) {
-      html += noticeHtml('', 'info', 'Повідомлення ДТЕК', attention.split(/\n+/).map((s) => s.trim()));
+      // Emergency outages suspend the schedule; the announcement is the only sign of them here.
+      const emergency = /екстрен/i.test(attention);
+      html += noticeHtml(emergency ? 'error' : '', 'info', `Повідомлення ${operator()}`, attention.split(/\n+/).map((s) => s.trim()));
     }
     return html;
   }
@@ -1150,6 +1224,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   function dayCardHtml(title, sub, day, nowMin, big) {
     let html = `<section class="card"><div class="card__head"><h2 class="card__title">${esc(title)}</h2><span class="card__sub">${esc(sub)}</span></div>`;
     if (day.source === 'fact') html += `<div class="flow">${totalsHtml(day.halves)}</div>`;
+    else if (day.source === 'preset' && groupPrefix(state.group)) html += '<p class="note">Фактичний графік ЦЕК є лише в Android-застосунку. Тут показано можливі відключення з тижневого графіка.</p>';
     else if (day.source === 'preset') html += '<p class="note">Графік ще не опубліковано. Показано можливі відключення з тижневого графіка.</p>';
     else html += '<p class="note">Даних на цей день немає.</p>';
     html += `<div class="chart">${stripHtml(day.halves, { nowMin, size: big ? 'lg' : 'md', labels: true })}${axisHtml(nowMin)}</div>`;
@@ -1170,39 +1245,36 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 
   function sourcesHtml(c) {
     const m = state.mirror;
-    const mirrorClock = m.lastUpdated ? clock(Date.parse(m.lastUpdated)) : '—';
-    const checked = c.live && m.checkedAt ? ` · перевірено о ${clock(m.checkedAt)}` : '';
+    const mirrorClock = m.lastUpdated ? clockDay(Date.parse(m.lastUpdated)) : '—';
+    const checked = c.live && m.checkedAt ? `Перевірено о ${clock(m.checkedAt)} · графік від ` : 'Графік від ';
     // A file saved during a refresh describes the data it carries, not the request in flight.
     const status = !c.live && m.status === 'loading' && state.json ? mirrorStatusOf(state.json) : m.status;
     const row = {
       loading: ['sync', 'ink-muted', 'Оновлення…'],
-      ok: ['cloud_done', 'ink-success', `Дзеркало оновлено о ${mirrorClock}${checked}`],
-      stale: ['history', 'ink-warning', `Дзеркало давно не оновлювалося (${mirrorClock})`],
+      ok: ['cloud_done', 'ink-success', `${checked}${mirrorClock}`],
+      stale: ['history', 'ink-warning', `Дзеркало не змогло оновитися (${mirrorClock})`],
       error: ['cloud_off', 'ink-error', m.message || 'Помилка'],
     }[status] || ['cloud_off', 'ink-muted', 'Ще не перевірялося'];
     return `<section class="sources"><h2 class="sources__title">Джерела даних</h2>
-      <div class="source">${icon(row[0], row[1])}<span class="source__body"><span class="source__title">Резерв: GitHub</span>`
-      + `<span class="source__text">${esc(row[2])}</span></span></div>
-      <a class="source press" href="${CONFIG.siteUrl}" target="_blank" rel="noopener">${icon('language', 'ink-muted')}`
-      + '<span class="source__body"><span class="source__title">Сайт ДТЕК</span>'
-      + '<span class="source__text">Відкрити, щоб звірити графік або перевірити адресу</span></span>'
-      + `${icon('open_in_browser', 'source__trail')}</a></section>`;
+      <div class="source">${icon(row[0], row[1])}<span class="source__body"><span class="source__title">Дзеркало на GitHub</span>`
+      + `<span class="source__text">${esc(row[2])}</span></span></div>${region().site ? `
+      <a class="source press" href="${region().site}" target="_blank" rel="noopener">${icon('language', 'ink-muted')}`
+        + '<span class="source__body"><span class="source__title">Сайт ДТЕК</span>'
+        + '<span class="source__text">Відкрити, щоб звірити графік або перевірити адресу</span></span>'
+        + `${icon('open_in_browser', 'source__trail')}</a>` : ''}</section>`;
   }
 
   function mainHtml(c) {
     const sched = state.json ? groupSchedule(state.json, state.group) : null;
-    let variants = [state.busy ? 'Завантаження графіка…' : 'Графік недоступний'];
-    if (sched) {
-      variants = sched.update
-        ? [`Графік від ${sched.update}`, `Графік від ${shortStamp(sched.update)}`, shortStamp(sched.update)]
-        : ['Графік отримано'];
-    }
+    const place = region().title;
+    let variants = [`${place} · ${state.busy ? 'завантаження…' : 'графік недоступний'}`, place];
+    if (sched?.update) variants = [`${place} · графік від ${shortStamp(sched.update)}`, `${place} · ${shortStamp(sched.update)}`, shortStamp(sched.update)];
     let actions = '';
     if (c.live) {
       // The indicator takes the refresh button's place, so the title keeps the same width.
       actions = (state.busy ? loaderHtml() : `<button class="icon-btn" type="button" data-act="refresh" aria-label="Оновити" title="Оновити">${icon('refresh')}</button>`)
         + `<button class="icon-btn" type="button" data-act="history" aria-label="Історія змін" title="Історія змін">${icon('history')}</button>`
-        + `<a class="icon-btn" href="${CONFIG.siteUrl}" target="_blank" rel="noopener" aria-label="Відкрити сайт ДТЕК" title="Відкрити сайт ДТЕК">${icon('open_in_browser')}</a>`
+        + (region().site ? `<a class="icon-btn" href="${region().site}" target="_blank" rel="noopener" aria-label="Відкрити сайт ДТЕК" title="Відкрити сайт ДТЕК">${icon('open_in_browser')}</a>` : '')
         + `<button class="icon-btn" type="button" data-act="settings" aria-label="Налаштування" title="Налаштування">${icon('settings')}</button>`;
     }
     let html = appBar({ title: `Група ${groupLabel(state.group)}`, variants, actions });
@@ -1249,8 +1321,8 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   }
 
   function historyHtml(c) {
-    const head = appBar({ title: 'Історія змін', variants: [`Група ${groupLabel(state.group)} · зберігається ${CONFIG.historyDays} днів`], nav: true });
-    const list = (store.get(KEY.history, {}) || {})[state.group] || [];
+    const head = appBar({ title: 'Історія змін', variants: [`${region().title}, група ${groupLabel(state.group)} · ${CONFIG.historyDays} днів`, `Група ${groupLabel(state.group)} · ${CONFIG.historyDays} днів`], nav: true });
+    const list = (store.get(KEY.history, {}) || {})[placeKey()] || [];
     if (!list.length) {
       return `${head}<main class="list"><div class="empty">${icon('history')}<p class="empty__title">Історія поки порожня</p>`
         + '<p class="empty__text">Кожна нова версія графіка зберігатиметься тут, у цьому браузері, щоразу, коли сторінка отримує оновлення.</p></div></main>';
@@ -1278,7 +1350,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
           + `<p class="version__title">Отримано ${esc(when)}</p>${latest ? '<span class="version__latest">актуальна</span>' : ''}</div>`
           + `${stripHtml(decodeHalves(e.halves), { nowMin: null, size: latest ? 'hist' : 'hist-sm', labels: false })}`
           + `<p class="version__change">${esc(changeText(e, versions[i - 1]))}</p>`
-          + `${e.update ? `<p class="version__stamp">Версія ДТЕК від ${esc(e.update)}</p>` : ''}</div>`;
+          + `${e.update ? `<p class="version__stamp">Версія графіка від ${esc(e.update)}</p>` : ''}</div>`;
       }
       html += `${axisHtml(null)}</section>`;
     }
@@ -1287,22 +1359,30 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 
   // ---------- Views: settings ----------
 
-  function toggleRow(options, selected, act, label) {
+  function toggleRow(options, selected, act, label, columns = options.length) {
     return `<div class="connected" role="radiogroup" aria-label="${esc(label)}">${options.map(([value, text]) =>
-      `<button class="toggle press" type="button" role="radio" aria-checked="${value === selected}" data-act="${act}" data-value="${esc(value)}">${esc(text)}</button>`).join('')}</div>`;
+      `<button class="toggle press" type="button" role="radio" aria-checked="${value === selected}" data-act="${act}" data-value="${esc(value)}">${esc(text)}</button>`).join('')}${'<i class="connected__gap"></i>'.repeat(columns - options.length)}</div>`;
   }
 
   function settingsHtml() {
     const head = appBar({ title: 'Налаштування', variants: ['Група, вигляд і файл'], nav: true });
     const groups = state.json ? groupList(state.json) : [];
-    if (!groups.includes(state.group)) groups.unshift(state.group);
-    const rows = [];
-    for (let i = 0; i < groups.length; i += 6) rows.push(groups.slice(i, i + 6));
-    const groupPicker = rows.map((row) => toggleRow(row.map((g) => [g, groupLabel(g)]), state.group, 'group', 'Група')).join('');
+    // Dnipro lists a second supplier's queues with the same numbers, so they get their own heading.
+    const groupPicker = [...new Set(groups.map(groupPrefix))].map((prefix) => {
+      const own = groups.filter((g) => groupPrefix(g) === prefix);
+      let html = prefix ? `<p class="picker__title">${esc(prefix)}</p>` : '';
+      for (let i = 0; i < own.length; i += 6) {
+        html += toggleRow(own.slice(i, i + 6).map((g) => [g, groupLabel(g).split(' ').pop()]), state.chosen ? state.group : '', 'group', `Група ${prefix}`.trim(), 6);
+      }
+      return html;
+    }).join('') || `<p class="section__text">${state.busy ? 'Завантаження списку груп…' : 'Не вдалося завантажити список груп.'}</p>`;
+    const regionPicker = `<label class="select"><span class="select__label">Область</span><select data-act="region">${Object.entries(REGIONS).map(([id, r]) =>
+      `<option value="${id}"${id === state.region ? ' selected' : ''}>${esc(r.title)}</option>`).join('')}</select></label>`;
     const themePicker = toggleRow([['system', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']], state.theme, 'theme', 'Тема');
     return `${head}<main class="list">
-      <section class="section"><h2 class="section__title">Група</h2><div class="section__body">
-        <p class="section__text">Номер групи видно на сайті ДТЕК після введення адреси. Вибір зберігається в цьому браузері.</p>
+      <section class="section"><h2 class="section__title">Регіон і група</h2><div class="section__body">
+        ${regionPicker}
+        <p class="section__text">Номер групи видно на сайті ${region().site ? 'ДТЕК після введення адреси' : 'вашого обленерго'}. Вибір зберігається в цьому браузері.</p>
         <div class="picker">${groupPicker}</div>
       </div></section>
       <section class="section"><h2 class="section__title">Тема</h2><div class="section__body">${themePicker}</div></section>
@@ -1310,9 +1390,13 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
         <p class="section__text">Один HTML-файл із графіком на цю хвилину. У браузері він оновлюється сам, а Telegram на iPhone показує його як знімок, без оновлень.</p>
         <div><button class="btn btn--tonal press" type="button" data-act="save">Зберегти HTML-файл</button></div>
       </div></section>
+      <section class="section"><h2 class="section__title">Android-застосунок</h2><div class="section__body">
+        <p class="section__text">Сповіщення перед вимкненням, віджети й дані напряму із сайту ДТЕК та YASNO є лише в застосунку: сторінка в браузері цього не може.</p>
+        <div><a class="btn btn--tonal press" href="${CONFIG.appUrl}" target="_blank" rel="noopener">Завантажити APK</a></div>
+      </div></section>
       <section class="section"><h2 class="section__title">Про сторінку</h2><div class="section__body">
-        <p class="section__text">Сповіщення про вимкнення й увімкнення працюють лише в Android-застосунку: сторінка в браузері не може надсилати їх у фоні.</p>
-        <p class="section__text">Дані: відкрите дзеркало <a href="${CONFIG.mirrorRepo}" target="_blank" rel="noopener">outage-data-ua</a>, яке кожні кілька хвилин копіює графік із сайту ДТЕК. Аварійні відключення окремого будинку тут не видно.</p>
+        <p class="section__text">Неофіційна сторінка, не пов’язана з ДТЕК, YASNO чи обленерго.</p>
+        <p class="section__text">Дані: відкрите дзеркало <a href="${CONFIG.mirrorRepo}" target="_blank" rel="noopener">outage-data-ua</a>, яке кожні кілька хвилин копіює графіки із сайтів ДТЕК та обленерго. Аварійні відключення окремого будинку тут не видно.</p>
       </div></section>
     </main>`;
   }
@@ -1330,7 +1414,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       app.innerHTML = mainHtml(c);
       state.heroState = app.querySelector('.hero')?.dataset.state || null;
     }
-    document.title = `Світло · група ${groupLabel(state.group)}`;
+    document.title = `Світло · ${region().title}, ${groupLabel(state.group)}`;
     fitSubtitles();
     startWavy();
   }
@@ -1450,6 +1534,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       if (manual) toast('Оновлення вже триває');
       return;
     }
+    const requested = state.region;
     state.busy = true;
     state.lastAttemptAt = Date.now();
     state.mirror = { ...state.mirror, status: 'loading' };
@@ -1461,7 +1546,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       let res;
       try {
         // Query string bypasses HTTP caches; the CDN still caches for about 5 minutes.
-        res = await fetch(`${CONFIG.mirrorUrl}?t=${Date.now()}`, { cache: 'no-store', signal: ctrl?.signal });
+        res = await fetch(`${CONFIG.mirrorBase}${requested}.json?t=${Date.now()}`, { cache: 'no-store', signal: ctrl?.signal });
       } finally {
         clearTimeout(timer);
       }
@@ -1470,7 +1555,10 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       try { raw = await res.json(); } catch { throw new Error('неочікуваний формат даних'); }
       if (!raw?.fact?.data || !raw?.preset) throw new Error('неочікуваний формат даних');
 
-      const fresh = { json: trimMirror(raw), fetchedAt: Date.now() };
+      // The visitor has moved to another region; finally{} loads that one.
+      if (state.region !== requested) return;
+
+      const fresh = { region: requested, json: trimMirror(raw), fetchedAt: Date.now() };
       const previousUpdate = state.json?.fact.update || '';
       // The CDN may briefly serve an older version; the newest one is kept.
       if (newer(fresh, state.json ? { json: state.json, fetchedAt: state.fetchedAt } : null) === fresh) {
@@ -1478,17 +1566,25 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
         state.fetchedAt = fresh.fetchedAt;
         store.set(KEY.cache, fresh);
       }
-      if (!groupList(state.json).includes(state.group)) state.group = CONFIG.defaultGroup;
+      const groups = groupList(state.json);
+      if (!groups.includes(state.group)) {
+        state.group = groups[0] || CONFIG.defaultGroup;
+        state.chosen = false;
+      }
       state.mirror = { status: mirrorStatusOf(fresh.json), message: '', checkedAt: fresh.fetchedAt, lastUpdated: fresh.json.lastUpdated };
       recordHistory();
       message = previousUpdate && previousUpdate !== state.json.fact.update ? `Новий графік від ${state.json.fact.update}` : 'Графік оновлено';
     } catch (e) {
+      if (state.region !== requested) return;
       state.mirror = { status: 'error', message: errorText(e), checkedAt: Date.now(), lastUpdated: state.mirror.lastUpdated };
       message = state.json ? 'Не вдалося оновити, показано збережений графік' : 'Не вдалося отримати графік';
     } finally {
       state.busy = false;
-      render();
-      if (manual) toast(message);
+      if (state.region !== requested) load(false);
+      else {
+        render();
+        if (manual) toast(message);
+      }
     }
   }
 
@@ -1502,11 +1598,11 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     const doc = TEMPLATE.cloneNode(true);
     doc.className = 'no-js';
     doc.removeAttribute('data-theme');
-    const payload = { json: state.json, fetchedAt: state.fetchedAt, savedAt: at.getTime(), group: state.group, liveUrl };
+    const payload = { json: state.json, fetchedAt: state.fetchedAt, savedAt: at.getTime(), region: state.region, group: state.group, liveUrl };
     // Escaping "<" keeps a closing script tag out of the embedded JSON.
     doc.querySelector('#snapshot-data').textContent = JSON.stringify(payload).replace(/</g, '\\u003c');
     doc.querySelector('#app').innerHTML = `<div class="nojs">${mainHtml(c)}</div>`;
-    doc.querySelector('title').textContent = `Світло · група ${groupLabel(state.group)} · знімок ${stampFmt.format(at)} ${fmtTime(c.now.minutes)}`;
+    doc.querySelector('title').textContent = `Світло · ${region().title}, ${groupLabel(state.group)} · знімок ${stampFmt.format(at)} ${fmtTime(c.now.minutes)}`;
     return `<!doctype html>\n${doc.outerHTML}\n`;
   }
 
@@ -1517,7 +1613,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     }
     const at = new Date();
     const c = viewContext(at, true);
-    const name = `Світло ${groupLabel(state.group)} — ${stampFmt.format(at)} ${fmtTime(c.now.minutes).replace(':', '-')}.html`;
+    const name = `Світло ${region().title} ${groupLabel(state.group)} — ${stampFmt.format(at)} ${fmtTime(c.now.minutes).replace(':', '-')}.html`;
     const url = URL.createObjectURL(new Blob([snapshotHtml(at)], { type: 'text/html;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
@@ -1569,11 +1665,28 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   }
 
   function setGroup(group) {
-    if (!group || group === state.group) return;
+    if (!group) return;
     state.group = group;
+    state.chosen = true;
     state.heroState = null;
-    store.set(KEY.group, group);
+    store.set(KEY.place, { region: state.region, group });
+    recordHistory();
     render();
+  }
+
+  // Shows the region's groups; the choice is saved once one of them is picked.
+  function setRegion(id) {
+    if (!REGIONS[id] || id === state.region) return;
+    const own = storedPlace();
+    state.region = id;
+    state.chosen = own?.region === id;
+    if (state.chosen) state.group = own.group;
+    state.json = null;
+    state.fetchedAt = 0;
+    state.heroState = null;
+    state.mirror = { status: 'idle', message: '', checkedAt: 0, lastUpdated: '' };
+    render();
+    if (!state.busy) load(false);
   }
 
   function applyTheme() {
@@ -1592,14 +1705,23 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     render();
   }
 
-  // ?g=3.1 in a shared link selects the group.
-  function groupFromQuery() {
+  // ?r=kyiv&g=3.1 in a shared link selects the place; without r the group belongs to the Kyiv region.
+  function placeFromQuery() {
     try {
-      const v = new URLSearchParams(location.search).get('g');
-      if (v && /^\d+\.\d+$/.test(v)) return `GPV${v}`;
-      if (v && /^GPV\d+\.\d+$/i.test(v)) return v.toUpperCase();
+      const q = new URLSearchParams(location.search);
+      const g = /^(?:GPV)?(\d+\.\d+)$/i.exec(q.get('g') || '');
+      const r = q.get('r') || CONFIG.defaultRegion;
+      if (g && REGIONS[r]) return { region: r, group: `GPV${g[1]}` };
     } catch { /* URLSearchParams unavailable */ }
     return null;
+  }
+
+  // Earlier versions stored the bare group and knew the Kyiv region only.
+  function storedPlace() {
+    const p = store.get(KEY.place, null);
+    if (p && REGIONS[p.region] && typeof p.group === 'string') return p;
+    const group = store.get('svitlo.group', null);
+    return typeof group === 'string' ? { region: 'kyiv-region', group } : null;
   }
 
   function readEmbedded() {
@@ -1626,6 +1748,9 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     const seg = e.target.closest('.seg');
     if (seg) showTip(seg, e.clientX, true);
     else hideTip();
+  });
+  app.addEventListener('change', (e) => {
+    if (e.target.dataset?.act === 'region') setRegion(e.target.value);
   });
   app.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'mouse') return;
@@ -1678,8 +1803,15 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   applyTheme();
 
   const embedded = readEmbedded();
-  state.group = groupFromQuery() || store.get(KEY.group, null) || embedded?.group || CONFIG.defaultGroup;
-  const initial = newer(store.get(KEY.cache, null), embedded ? { json: embedded.json, fetchedAt: embedded.fetchedAt } : null);
+  if (embedded) embedded.region = embedded.region || 'kyiv-region';
+  const saved = placeFromQuery() || storedPlace() || (embedded ? { region: embedded.region, group: embedded.group } : null);
+  if (saved) {
+    state.region = saved.region;
+    state.group = saved.group;
+    state.chosen = true;
+  }
+  const ofRegion = (entry) => (entry?.region === state.region ? entry : null);
+  const initial = newer(ofRegion(store.get(KEY.cache, null)), ofRegion(embedded));
   if (initial) {
     state.json = initial.json;
     state.fetchedAt = initial.fetchedAt || 0;
