@@ -458,7 +458,9 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 .section__text { color: var(--on-surface-variant); }
 .section__text a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .picker__title { font: 500 14px/20px var(--font); letter-spacing: 0.1px; color: var(--on-surface-variant); }
+.picker__loading { display: grid; place-items: center; min-height: 86px; }
 .connected__gap { flex: 1 1 0; }
+.welcome { gap: 12px; padding-top: 20px; }
 /* M3 exposed dropdown menu: an outlined field and a menu of 48px items, as in the app. */
 .select { position: relative; }
 .select__field {
@@ -475,6 +477,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   letter-spacing: 0.5px;
   text-align: start;
 }
+.select__empty { color: var(--on-surface-variant); }
 .select__field::after {
   content: "";
   position: absolute;
@@ -639,8 +642,6 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   'use strict';
 
   const CONFIG = {
-    defaultRegion: 'kyiv-region',
-    defaultGroup: 'GPV6.1',
     // Public mirror that copies the operators' schedules every few minutes, one file per region. Neither
     // the DTEK sites nor YASNO can be read from a browser page: they send no CORS headers.
     mirrorBase: 'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/',
@@ -745,7 +746,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     return name || (/^GPV100\d\./.test(group) ? `ЦЕК ${group.slice(6)}` : String(group).replace(/^GPV/i, ''));
   }
 
-  const region = () => REGIONS[state.region];
+  const region = () => REGIONS[state.region] || {};
   const operator = () => (region().site ? 'ДТЕК' : 'обленерго');
 
   // ---------- Time (Kyiv wall clock) ----------
@@ -1032,7 +1033,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 
   // Appends a version for every date whose half-hour states differ from the last recorded one.
   function recordHistory() {
-    if (!state.json) return;
+    if (!state.json || !state.group) return;
     const all = store.get(KEY.history, {}) || {};
     const oldest = addDaysYmd(kyivParts(new Date()).ymd, -CONFIG.historyDays);
     const at = state.fetchedAt || Date.now();
@@ -1071,10 +1072,9 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     mirror: { status: 'idle', message: '', checkedAt: 0, lastUpdated: '' },
     busy: false,
     lastAttemptAt: 0,
-    region: CONFIG.defaultRegion,
-    group: CONFIG.defaultGroup,
-    // False until the visitor picks a group; the defaults are only a starting point.
-    chosen: false,
+    // Both null until the visitor picks them; there is no default place.
+    region: null,
+    group: null,
     theme: 'system',
     route: 'main',
     // Last rendered hero state; the shape animates in only when it changes.
@@ -1237,10 +1237,11 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       const action = c.liveUrl ? `<a class="btn btn--tonal" href="${esc(c.liveUrl)}">Відкрити актуальний графік</a>` : '';
       html += noticeHtml('', 'history', `Знімок на ${when}`, lines, action);
     }
-    if (c.live && !state.chosen) {
-      html += noticeHtml('success', 'info', 'Оберіть свою групу',
-        [`Зараз показано: ${region().title}, група ${groupLabel(state.group)}.`],
-        '<button class="btn btn--filled press" type="button" data-act="settings">Обрати</button>');
+    const known = state.json ? groupList(state.json) : [];
+    if (c.live && known.length && !known.includes(state.group)) {
+      html += noticeHtml('warning', 'info', `Для групи ${groupLabel(state.group)} немає графіка`,
+        [`${capitalize(operator())} зараз не публікує графік для цієї групи. Можливо, її номер змінився.`],
+        '<button class="btn btn--filled press" type="button" data-act="settings">Обрати іншу групу</button>');
     }
     if (!state.json && !state.busy) {
       html += noticeHtml('error', 'cloud_off', 'Не вдалося отримати графік',
@@ -1434,33 +1435,57 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       `<button class="toggle press" type="button" role="radio" aria-checked="${value === selected}" data-act="${act}" data-value="${esc(value)}">${esc(text)}</button>`).join('')}${'<i class="connected__gap"></i>'.repeat(columns - options.length)}</div>`;
   }
 
-  function settingsHtml() {
-    const head = appBar({ title: 'Налаштування', variants: ['Група, вигляд і файл'], nav: true });
+  // Region menu and the region's groups, shared by the first visit and the settings.
+  function placePickerHtml() {
     const groups = state.json ? groupList(state.json) : [];
     // Dnipro lists a second supplier's queues with the same numbers, so they get their own heading.
-    const groupPicker = [...new Set(groups.map(groupPrefix))].map((prefix) => {
+    let groupPicker = [...new Set(groups.map(groupPrefix))].map((prefix) => {
       const own = groups.filter((g) => groupPrefix(g) === prefix);
       let html = prefix ? `<p class="picker__title">${esc(prefix)}</p>` : '';
       for (let i = 0; i < own.length; i += 6) {
-        html += toggleRow(own.slice(i, i + 6).map((g) => [g, groupLabel(g).split(' ').pop()]), state.chosen ? state.group : '', 'group', `Група ${prefix}`.trim(), 6);
+        html += toggleRow(own.slice(i, i + 6).map((g) => [g, groupLabel(g).split(' ').pop()]), state.group, 'group', `Група ${prefix}`.trim(), 6);
       }
       return html;
-    }).join('') || `<p class="section__text">${state.busy ? 'Завантаження списку груп…' : 'Не вдалося завантажити список груп.'}</p>`;
+    }).join('');
+    if (!groupPicker && state.mirror.status === 'error') {
+      groupPicker = '<p class="section__text">Не вдалося завантажити список груп. Перевірте інтернет.</p>'
+        + '<div><button class="btn btn--tonal press" type="button" data-act="refresh">Спробувати ще раз</button></div>';
+    } else if (!groupPicker) groupPicker = `<div class="picker__loading">${loaderHtml()}</div>`;
     const options = Object.entries(REGIONS).map(([id, r]) => {
       const selected = id === state.region;
       return `<button class="menu__item press" type="button" role="option" tabindex="-1" aria-selected="${selected}" data-act="region" data-value="${id}">${esc(r.title)}${selected ? icon('check') : ''}</button>`;
     }).join('');
-    const regionPicker = `<div class="select">
+    const field = `<div class="select">
       <button class="select__field" id="region-field" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="region-menu" aria-labelledby="region-label region-value" data-act="menu">
-        <span class="select__label" id="region-label">Область</span><span id="region-value">${esc(region().title)}</span></button>
+        <span class="select__label" id="region-label">Область</span><span id="region-value"${state.region ? '' : ' class="select__empty"'}>${esc(region().title || 'Оберіть область')}</span></button>
       <div class="menu" id="region-menu" role="listbox" aria-labelledby="region-label" hidden>${options}</div>
     </div>`;
+    if (!state.region) return field;
+    return `${field}
+      <p class="section__text">Номер групи видно на сайті ${region().site ? 'ДТЕК після введення адреси' : 'вашого обленерго'}.</p>
+      <div class="picker">${groupPicker}</div>`;
+  }
+
+  // First visit: nothing is shown for a place the visitor has not picked.
+  function welcomeHtml() {
+    const actions = `<button class="icon-btn" type="button" data-act="settings" aria-label="Налаштування" title="Налаштування">${icon('settings')}</button>`;
+    return `${appBar({ title: 'Світло', variants: ['Графіки відключень'], actions })}<main class="list">
+      <section class="hero" data-state="on"><div class="hero__top">
+        <div class="hero__art"><svg class="hero__shape" viewBox="0 0 100 100" aria-hidden="true"><path d="${SHAPE.sunny}"/></svg>${icon('bolt', 'hero__icon')}</div>
+        <div><p class="hero__overline">Коли буде світло?</p><h2 class="hero__state">Оберіть свою групу</h2></div>
+      </div></section>
+      <section class="card welcome">${placePickerHtml()}
+        <p class="section__text">Сайт запам’ятає ваш вибір у цьому браузері. Змінити його можна в налаштуваннях.</p></section>
+    </main>`;
+  }
+
+  function settingsHtml() {
+    const head = appBar({ title: 'Налаштування', variants: ['Група, вигляд і файл'], nav: true });
     const themePicker = toggleRow([['system', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']], state.theme, 'theme', 'Тема');
     return `${head}<main class="list">
       <section class="section"><h2 class="section__title">Регіон і група</h2><div class="section__body">
-        ${regionPicker}
-        <p class="section__text">Номер групи видно на сайті ${region().site ? 'ДТЕК після введення адреси' : 'вашого обленерго'}. Вибір зберігається в цьому браузері.</p>
-        <div class="picker">${groupPicker}</div>
+        ${placePickerHtml()}
+        <p class="section__text">Вибір зберігається в цьому браузері.</p>
       </div></section>
       <section class="section"><h2 class="section__title">Тема</h2><div class="section__body">${themePicker}</div></section>
       <section class="section"><h2 class="section__title">Файл для перегляду</h2><div class="section__body">
@@ -1492,13 +1517,14 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     const focused = app.contains(document.activeElement) ? document.activeElement.id : '';
     hideTip();
     const c = viewContext(new Date(), false);
-    if (state.route === 'history') app.innerHTML = historyHtml(c);
+    if (state.route !== 'settings' && !state.group) app.innerHTML = welcomeHtml();
+    else if (state.route === 'history') app.innerHTML = historyHtml(c);
     else if (state.route === 'settings') app.innerHTML = settingsHtml();
     else {
       app.innerHTML = mainHtml(c);
       state.heroState = app.querySelector('.hero')?.dataset.state || null;
     }
-    document.title = `Світло · ${region().title}, ${groupLabel(state.group)}`;
+    document.title = state.group ? `Світло · ${region().title}, ${groupLabel(state.group)}` : 'Світло';
     fitSubtitles();
     startWavy();
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
@@ -1527,7 +1553,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     typed = '';
     menu.hidden = false;
     field.setAttribute('aria-expanded', 'true');
-    const current = menu.querySelector('[aria-selected="true"]');
+    const current = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
     menu.scrollTop = current.offsetTop - (menu.clientHeight - current.offsetHeight) / 2;
     current.focus({ preventScroll: true });
   }
@@ -1679,6 +1705,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   // ---------- Data loading ----------
 
   async function load(manual) {
+    if (!state.region) return;
     if (state.busy) {
       if (manual) toast('Оновлення вже триває');
       return;
@@ -1687,7 +1714,8 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     state.busy = true;
     state.lastAttemptAt = Date.now();
     state.mirror = { ...state.mirror, status: 'loading' };
-    if (state.route === 'main') render();
+    // The settings change only while they wait for the list of groups.
+    if (state.route === 'main' || !state.json) render();
     let message = '';
     try {
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -1713,12 +1741,8 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       if (newer(fresh, state.json ? { json: state.json, fetchedAt: state.fetchedAt } : null) === fresh) {
         state.json = fresh.json;
         state.fetchedAt = fresh.fetchedAt;
-        store.set(KEY.cache, fresh);
-      }
-      const groups = groupList(state.json);
-      if (!groups.includes(state.group)) {
-        state.group = groups[0] || CONFIG.defaultGroup;
-        state.chosen = false;
+        // A region being looked through must not replace the copy of the saved one.
+        if (state.group) store.set(KEY.cache, fresh);
       }
       state.mirror = { status: mirrorStatusOf(fresh.json), message: '', checkedAt: fresh.fetchedAt, lastUpdated: fresh.json.lastUpdated };
       recordHistory();
@@ -1756,8 +1780,8 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   }
 
   function saveFile() {
-    if (!state.json) {
-      toast('Спершу дочекайтеся графіка');
+    if (!state.json || !state.group) {
+      toast(state.group ? 'Спершу дочекайтеся графіка' : 'Спершу оберіть групу');
       return;
     }
     const at = new Date();
@@ -1809,32 +1833,54 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     if (route === state.route) return;
     closeMenu(false);
     state.route = route;
-    if (route === 'main') navDepth = 0;
+    if (route === 'main') {
+      navDepth = 0;
+      // Another region was looked through without picking a group: back to the saved place.
+      const own = storedPlace();
+      if (!state.group && own?.group) {
+        usePlace(own);
+        if (!state.busy) load(false);
+      }
+    }
     render();
     window.scrollTo(0, route === 'main' ? mainScroll : 0);
   }
 
-  function setGroup(group) {
-    if (!group) return;
-    state.group = group;
-    state.chosen = true;
+  const ofRegion = (entry) => (entry?.region === state.region ? entry : null);
+
+  // Switches to a place and shows its last downloaded copy, if there is one.
+  function usePlace(place, embeddedCopy) {
+    state.region = place.region;
+    state.group = place.group || null;
     state.heroState = null;
-    store.set(KEY.place, { region: state.region, group });
+    const copy = newer(ofRegion(store.get(KEY.cache, null)), ofRegion(embeddedCopy));
+    state.json = copy?.json || null;
+    state.fetchedAt = copy?.fetchedAt || 0;
+    state.mirror = copy
+      ? { status: mirrorStatusOf(copy.json), message: '', checkedAt: state.fetchedAt, lastUpdated: copy.json.lastUpdated || '' }
+      : { status: 'idle', message: '', checkedAt: 0, lastUpdated: '' };
     recordHistory();
-    render();
   }
 
-  // Shows the region's groups; the choice is saved once one of them is picked.
+  function setGroup(group) {
+    if (!group) return;
+    const first = !state.group && state.route === 'main';
+    state.group = group;
+    state.heroState = null;
+    store.set(KEY.place, { region: state.region, group });
+    if (state.json) store.set(KEY.cache, { region: state.region, json: state.json, fetchedAt: state.fetchedAt });
+    dropQuery();
+    recordHistory();
+    render();
+    if (first) window.scrollTo(0, 0);
+  }
+
+  // Shows the region's groups; a saved place stays saved until one of them is picked.
   function setRegion(id) {
     if (!REGIONS[id] || id === state.region) return;
     const own = storedPlace();
-    state.region = id;
-    state.chosen = own?.region === id;
-    if (state.chosen) state.group = own.group;
-    state.json = null;
-    state.fetchedAt = 0;
-    state.heroState = null;
-    state.mirror = { status: 'idle', message: '', checkedAt: 0, lastUpdated: '' };
+    if (!own?.group) store.set(KEY.place, { region: id, group: null });
+    usePlace({ region: id, group: own?.region === id ? own.group : null });
     render();
     if (!state.busy) load(false);
   }
@@ -1860,16 +1906,23 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     try {
       const q = new URLSearchParams(location.search);
       const g = /^(?:GPV)?(\d+\.\d+)$/i.exec(q.get('g') || '');
-      const r = q.get('r') || CONFIG.defaultRegion;
+      const r = q.get('r') || 'kyiv-region';
       if (g && REGIONS[r]) return { region: r, group: `GPV${g[1]}` };
     } catch { /* URLSearchParams unavailable */ }
     return null;
   }
 
-  // Earlier versions stored the bare group and knew the Kyiv region only.
+  // A place from a shared link would override the visitor's own pick on every reload.
+  function dropQuery() {
+    if (!location.search) return;
+    try { history.replaceState(history.state, '', location.pathname + location.hash); } catch { /* not allowed for this address */ }
+  }
+
+  // The group is null when only the region has been picked. Earlier versions stored the bare group
+  // and knew the Kyiv region only.
   function storedPlace() {
     const p = store.get(KEY.place, null);
-    if (p && REGIONS[p.region] && typeof p.group === 'string') return p;
+    if (p && REGIONS[p.region]) return { region: p.region, group: typeof p.group === 'string' ? p.group : null };
     const group = store.get('svitlo.group', null);
     return typeof group === 'string' ? { region: 'kyiv-region', group } : null;
   }
@@ -1963,20 +2016,12 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 
   const embedded = readEmbedded();
   if (embedded) embedded.region = embedded.region || 'kyiv-region';
-  const saved = placeFromQuery() || storedPlace() || (embedded ? { region: embedded.region, group: embedded.group } : null);
-  if (saved) {
-    state.region = saved.region;
-    state.group = saved.group;
-    state.chosen = true;
-  }
-  const ofRegion = (entry) => (entry?.region === state.region ? entry : null);
-  const initial = newer(ofRegion(store.get(KEY.cache, null)), ofRegion(embedded));
-  if (initial) {
-    state.json = initial.json;
-    state.fetchedAt = initial.fetchedAt || 0;
-    state.mirror = { status: mirrorStatusOf(initial.json), message: '', checkedAt: state.fetchedAt, lastUpdated: initial.json.lastUpdated || '' };
-    recordHistory();
-  }
+  const linked = placeFromQuery();
+  const own = storedPlace();
+  // A shared link is remembered only by those who have not picked a place of their own.
+  if (linked && !own?.group) store.set(KEY.place, linked);
+  const place = linked || (own?.group ? own : embedded) || own;
+  if (place) usePlace({ region: place.region, group: place.group }, embedded);
   state.route = routeFromHash();
 
   window.__svitloStarted = true;
