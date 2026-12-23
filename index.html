@@ -459,12 +459,81 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 .section__text a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .picker__title { font: 500 14px/20px var(--font); letter-spacing: 0.1px; color: var(--on-surface-variant); }
 .connected__gap { flex: 1 1 0; }
-/* A native select: phones open their own full-height picker for the long list of regions. */
-.select { position: relative; display: block; }
-.select__label { position: absolute; top: -8px; left: 12px; padding: 0 4px; background: var(--surface-container-low); font: 400 12px/16px var(--font); letter-spacing: 0.4px; color: var(--on-surface-variant); }
-.select select { width: 100%; height: 56px; padding: 0 44px 0 16px; border: 1px solid var(--outline); border-radius: 4px; background: transparent; color: var(--on-surface); font: 400 16px/24px var(--font); letter-spacing: 0.5px; appearance: none; -webkit-appearance: none; }
-.select option { background: var(--surface-container); color: var(--on-surface); }
-.select::after { content: ""; position: absolute; right: 20px; top: 26px; border: 5px solid transparent; border-top-color: var(--on-surface-variant); pointer-events: none; }
+/* M3 exposed dropdown menu: an outlined field and a menu of 48px items, as in the app. */
+.select { position: relative; }
+.select__field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 56px;
+  padding: 0 48px 0 16px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--outline);
+  color: var(--on-surface);
+  font: 400 16px/24px var(--font);
+  letter-spacing: 0.5px;
+  text-align: start;
+}
+.select__field::after {
+  content: "";
+  position: absolute;
+  top: 26px;
+  right: 19px;
+  border: 5px solid transparent;
+  border-top-color: var(--on-surface-variant);
+  transform-origin: 50% 2.5px;
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+.select__field[aria-expanded="true"]::after { transform: rotate(180deg); }
+.select__label {
+  position: absolute;
+  top: -8px;
+  left: 12px;
+  padding: 0 4px;
+  background: var(--surface-container-low);
+  color: var(--on-surface-variant);
+  font: 400 12px/16px var(--font);
+  letter-spacing: 0.4px;
+}
+/* The field shows focus by its own outline and label color. */
+.select__field:focus-visible, .select__field[aria-expanded="true"] { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
+.select__field:focus-visible .select__label, .select__field[aria-expanded="true"] .select__label { color: var(--primary); }
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  padding: 8px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 4px;
+  background: var(--surface-container);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px 2px rgba(0, 0, 0, 0.15);
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline-variant) transparent;
+  transform-origin: 50% 0;
+  animation: menu-in 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.menu--up { top: auto; bottom: calc(100% + 4px); transform-origin: 50% 100%; }
+@keyframes menu-in { from { opacity: 0; transform: scaleY(0.85); } to { opacity: 1; transform: none; } }
+.menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 48px;
+  padding: 0 12px;
+  color: var(--on-surface);
+  font: 500 14px/20px var(--font);
+  letter-spacing: 0.1px;
+  text-align: start;
+}
+.menu__item:focus-visible { outline: none; }
+.menu__item:focus-visible::after { opacity: 0.1; }
+.menu__item .icon { color: var(--on-surface-variant); }
 .picker { display: flex; flex-direction: column; gap: 6px; }
 /* Connected button group: outer corners round, inner corners small, the checked button fully round. */
 .connected { display: flex; gap: 2px; }
@@ -525,7 +594,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 .tip__label { font: 400 12px/16px var(--font); letter-spacing: 0.4px; opacity: 0.85; }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero__art--enter { animation: none; }
+  .hero__art--enter, .menu { animation: none; }
   .snackbar, .toggle { transition: none; }
 }
 </style>
@@ -614,6 +683,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   const ICON = {
     arrow_back: 'm313-440 196 196q12 12 11.5 28T508-188q-12 11-28 11.5T452-188L188-452q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l264-264q11-11 27.5-11t28.5 11q12 12 12 28.5T508-715L313-520h447q17 0 28.5 11.5T800-480q0 17-11.5 28.5T760-440H313Z',
     bolt: 'M360-360H236q-24 0-35.5-21.5T203-423l299-430q10-14 26-19.5t33 .5q17 6 25 21t6 32l-32 259h155q26 0 36.5 23t-6.5 43L416-100q-11 13-27 17t-31-3q-15-7-23.5-21.5T328-139l32-221Z',
+    check: 'm382-354 339-339q12-12 28-12t28 12q12 12 12 28.5T777-636L410-268q-12 12-28 12t-28-12L182-440q-12-12-11.5-28.5T183-497q12-12 28.5-12t28.5 12l142 143Z',
     cloud_done: 'm413-395-56-56q-12-12-28-12t-28 12q-12 12-12 28.5t12 28.5l85 86q12 12 28 12t28-12l169-169q12-12 12-29t-12-29q-12-12-29-12t-29 12L413-395ZM260-160q-91 0-155.5-63T40-377q0-78 47-139t123-78q25-92 100-149t170-57q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 75-52.5 127.5T740-160H260Zm0-80h480q42 0 71-29t29-71q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-83 0-141.5 58.5T280-520h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm220-240Z',
     cloud_off: 'M260-160q-92 0-156-64T40-380q0-77 47.5-137T210-594q3-8 6-15.5t6-16.5L84-764q-11-11-11-28t11-28q11-11 28-11t28 11l680 680q11 11 11.5 27.5T820-84q-11 11-27.5 11.5T764-83l-78-77H260Zm0-80h346L284-562q-2 11-3 21t-1 21h-20q-58 0-99 41t-41 99q0 58 41 99t99 41Zm185-161Zm419 191-58-56q17-14 25.5-32.5T840-340q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-27 0-52 6.5T380-693l-58-58q35-24 74.5-36.5T480-800q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 39-15 72.5T864-210ZM593-479Z',
     event_upcoming: 'M760-80H640q-17 0-28.5-11.5T600-120q0-17 11.5-28.5T640-160h120v-400H200v120q0 17-11.5 28.5T160-400q-17 0-28.5-11.5T120-440v-280q0-33 23.5-56.5T200-800h40v-40q0-17 11.5-28.5T280-880q17 0 28.5 11.5T320-840v40h320v-40q0-17 11.5-28.5T680-880q17 0 28.5 11.5T720-840v40h40q33 0 56.5 23.5T840-720v560q0 33-23.5 56.5T760-80Zm-393-80H80q-17 0-28.5-11.5T40-200q0-17 11.5-28.5T80-240h287l-75-76q-11-11-11.5-27.5T292-372q11-11 28-11t28 11l144 144q12 12 12 28t-12 28L348-28q-11 11-27.5 11.5T292-28q-11-11-11-28t11-28l75-76ZM200-640h560v-80H200v80Zm0 0v-80 80Z',
@@ -1376,8 +1446,15 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       }
       return html;
     }).join('') || `<p class="section__text">${state.busy ? 'Завантаження списку груп…' : 'Не вдалося завантажити список груп.'}</p>`;
-    const regionPicker = `<label class="select"><span class="select__label">Область</span><select data-act="region">${Object.entries(REGIONS).map(([id, r]) =>
-      `<option value="${id}"${id === state.region ? ' selected' : ''}>${esc(r.title)}</option>`).join('')}</select></label>`;
+    const options = Object.entries(REGIONS).map(([id, r]) => {
+      const selected = id === state.region;
+      return `<button class="menu__item press" type="button" role="option" tabindex="-1" aria-selected="${selected}" data-act="region" data-value="${id}">${esc(r.title)}${selected ? icon('check') : ''}</button>`;
+    }).join('');
+    const regionPicker = `<div class="select">
+      <button class="select__field" id="region-field" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="region-menu" aria-labelledby="region-label region-value" data-act="menu">
+        <span class="select__label" id="region-label">Область</span><span id="region-value">${esc(region().title)}</span></button>
+      <div class="menu" id="region-menu" role="listbox" aria-labelledby="region-label" hidden>${options}</div>
+    </div>`;
     const themePicker = toggleRow([['system', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']], state.theme, 'theme', 'Тема');
     return `${head}<main class="list">
       <section class="section"><h2 class="section__title">Регіон і група</h2><div class="section__body">
@@ -1406,6 +1483,13 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   const app = document.getElementById('app');
 
   function render() {
+    // A refresh that ends while the menu is open must not close it under the pointer.
+    if (menuOpen()) {
+      renderPending = true;
+      return;
+    }
+    renderPending = false;
+    const focused = app.contains(document.activeElement) ? document.activeElement.id : '';
     hideTip();
     const c = viewContext(new Date(), false);
     if (state.route === 'history') app.innerHTML = historyHtml(c);
@@ -1417,6 +1501,71 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     document.title = `Світло · ${region().title}, ${groupLabel(state.group)}`;
     fitSubtitles();
     startWavy();
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+  }
+
+  // ---------- Region menu ----------
+
+  const MENU_MARGIN = 16;
+  let renderPending = false;
+  let typed = '';
+  let typedAt = 0;
+
+  const menuEl = () => document.getElementById('region-menu');
+  const menuOpen = () => Boolean(menuEl() && !menuEl().hidden);
+
+  function openMenu() {
+    const menu = menuEl();
+    const field = document.getElementById('region-field');
+    const box = field.getBoundingClientRect();
+    const below = window.innerHeight - box.bottom - MENU_MARGIN;
+    const above = box.top - document.querySelector('.appbar').offsetHeight - MENU_MARGIN;
+    // Opens towards the larger space only when the list would be cramped below.
+    const up = below < 240 && above > below;
+    menu.classList.toggle('menu--up', up);
+    menu.style.maxHeight = `${Math.max(160, Math.min(up ? above : below, 560))}px`;
+    typed = '';
+    menu.hidden = false;
+    field.setAttribute('aria-expanded', 'true');
+    const current = menu.querySelector('[aria-selected="true"]');
+    menu.scrollTop = current.offsetTop - (menu.clientHeight - current.offsetHeight) / 2;
+    current.focus({ preventScroll: true });
+  }
+
+  function closeMenu(refocus) {
+    if (!menuOpen()) return;
+    const field = document.getElementById('region-field');
+    menuEl().hidden = true;
+    field.setAttribute('aria-expanded', 'false');
+    if (refocus) field.focus({ preventScroll: true });
+    if (renderPending) render();
+  }
+
+  function onMenuKey(e) {
+    if (!menuOpen()) {
+      if (e.target.id === 'region-field' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        openMenu();
+      }
+      return;
+    }
+    const items = [...menuEl().children];
+    const i = items.indexOf(document.activeElement);
+    let next = -1;
+    if (e.key === 'ArrowDown') next = Math.min(i + 1, items.length - 1);
+    else if (e.key === 'ArrowUp') next = Math.max(i - 1, 0);
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    else if (e.key === 'Escape') closeMenu(true);
+    else if (e.key === 'Tab') closeMenu(false);
+    else if (e.key.length === 1 && e.key !== ' ') {
+      // Typing jumps to the first region that starts with the typed letters.
+      typed = Date.now() - typedAt < 800 ? typed + e.key : e.key;
+      typedAt = Date.now();
+      next = items.findIndex((item) => item.textContent.toLowerCase().startsWith(typed.toLowerCase()));
+    } else return;
+    if (e.key !== 'Tab') e.preventDefault();
+    if (next >= 0) items[next].focus();
   }
 
   // Shows the first subtitle variant that fits on one line, as the app's FitText does.
@@ -1658,6 +1807,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   function onRoute() {
     const route = routeFromHash();
     if (route === state.route) return;
+    closeMenu(false);
     state.route = route;
     if (route === 'main') navDepth = 0;
     render();
@@ -1738,6 +1888,13 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     if (target) {
       const act = target.dataset.act;
       if (act === 'refresh') load(true);
+      else if (act === 'menu') {
+        if (menuOpen()) closeMenu(true);
+        else openMenu();
+      } else if (act === 'region') {
+        closeMenu(true);
+        setRegion(target.dataset.value);
+      }
       else if (act === 'history' || act === 'settings') go(act);
       else if (act === 'back') back();
       else if (act === 'group') setGroup(target.dataset.value);
@@ -1749,8 +1906,9 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     if (seg) showTip(seg, e.clientX, true);
     else hideTip();
   });
-  app.addEventListener('change', (e) => {
-    if (e.target.dataset?.act === 'region') setRegion(e.target.value);
+  app.addEventListener('keydown', onMenuKey);
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest?.('.select')) closeMenu(false);
   });
   app.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'mouse') return;
@@ -1765,6 +1923,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     hideTip();
+    closeMenu(false);
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(fitSubtitles, 100);
   });
