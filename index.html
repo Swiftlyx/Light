@@ -881,6 +881,27 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     return { source: 'none', halves: toHalves(null) };
   }
 
+  const LAST_KNOWN_DAYS = 7;
+  const SUSPENDS_SCHEDULE = /екстрен|не ді(є|ють)/i;
+  const WORTH_SHOWING = /екстрен|аварійн|не ді(є|ють)/i;
+  const hasOutages = (halves) => halves.some((s) => s === 'off' || s === 'maybe');
+
+  // What to show when the operator hides today's schedule: its last version for today or, during emergency
+  // outages, the last published day (port of android data/LastKnown.kt).
+  function lastKnown(entries, today, published, emergency) {
+    // During emergency outages a day entirely with power is a blanked schedule, not a promise.
+    const blanked = emergency && published && published.every((s) => s === 'on');
+    if (published && !blanked) return null;
+    const versions = [...entries].sort((a, b) => b.recordedAt - a.recordedAt)
+      .map((e) => ({ date: e.date, halves: decodeHalves(e.halves), recordedAt: e.recordedAt }));
+    const own = versions.filter((v) => v.date === today);
+    const withdrawn = own.find((v) => hasOutages(v.halves));
+    if (withdrawn || !emergency) return withdrawn || own[0] || null;
+    const oldest = addDaysYmd(today, -LAST_KNOWN_DAYS);
+    return versions.filter((v) => v.date < today && v.date >= oldest && hasOutages(v.halves))
+      .reduce((best, v) => (!best || v.date > best.date ? v : best), null);
+  }
+
   function offSummary(halves) {
     const offRuns = runs(halves).filter((r) => r.state === 'off');
     return { offRuns, offMin: offRuns.reduce((sum, r) => sum + r.to - r.from, 0) };
@@ -1180,10 +1201,11 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 
   // ---------- Views: main screen ----------
 
-  function heroHtml(m, c) {
+  function heroHtml(m, c, emergency) {
     const cur = m ? m.cur : 'unknown';
     const enter = c.live && state.heroState != null && state.heroState !== cur;
-    const overline = c.live ? 'Зараз' : `${dayMonth(c.now.ymd)} о ${fmtTime(c.now.minutes)}`;
+    // During emergency outages the schedule says little about the real state.
+    const overline = c.live ? (emergency && cur !== 'unknown' ? 'За графіком, який зараз не діє' : 'Зараз') : `${dayMonth(c.now.ymd)} о ${fmtTime(c.now.minutes)}`;
     let stateText = STATE_TEXT[cur];
     if (!m && state.busy) stateText = 'Завантаження';
     let html = `<section class="hero" data-state="${cur}">
@@ -1226,7 +1248,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       + `${time ? `<span class="event__time">${esc(time)}</span>` : ''}<span class="event__text">${esc(text)}</span></div>`;
   }
 
-  function noticesHtml(c) {
+  function noticesHtml(c, hasSchedule) {
     let html = '';
     if (!c.live) {
       const lines = ['Графік міг змінитися з того часу: цей перегляд не оновлюється сам.'];
@@ -1256,12 +1278,10 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     }
     // With a schedule on screen only lines about emergency outages add anything, as they suspend it;
     // without one the whole text stays, as it may explain why.
-    const suspends = /екстрен|аварійн|не ді(є|ють)/i;
-    const hasSchedule = Boolean(state.json) && daySchedule(groupSchedule(state.json, state.group), c.now.ymd).source === 'fact';
     const attention = String(state.json?.attention?.text || '').split('\n').map((s) => s.trim())
-      .filter((line) => line && (!hasSchedule || suspends.test(line)));
+      .filter((line) => line && (!hasSchedule || WORTH_SHOWING.test(line)));
     if (attention.length) {
-      html += noticeHtml(attention.some((line) => suspends.test(line)) ? 'error' : '', 'info', `Повідомлення ${operator()}`, attention);
+      html += noticeHtml(attention.some((line) => WORTH_SHOWING.test(line)) ? 'error' : '', 'info', `Повідомлення ${operator()}`, attention);
     }
     return html;
   }
@@ -1295,14 +1315,14 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     return `<div class="flow" role="list" aria-label="Відключення">${chips}</div>`;
   }
 
-  function dayCardHtml(title, sub, day, nowMin, big) {
+  function dayCardHtml(title, sub, day, nowMin, big, lastNote) {
     let html = `<section class="card"><div class="card__head"><h2 class="card__title">${esc(title)}</h2><span class="card__sub">${esc(sub)}</span></div>`;
-    if (day.source === 'fact') html += `<div class="flow">${totalsHtml(day.halves)}</div>`;
+    if (day.source === 'fact' || day.source === 'last') html += `${lastNote ? `<p class="note">${esc(lastNote)}</p>` : ''}<div class="flow">${totalsHtml(day.halves)}</div>`;
     else if (day.source === 'preset' && groupPrefix(state.group)) html += '<p class="note">Фактичний графік ЦЕК є лише в Android-застосунку. Тут показано можливі відключення з тижневого графіка.</p>';
     else if (day.source === 'preset') html += '<p class="note">Графік ще не опубліковано. Показано можливі відключення з тижневого графіка.</p>';
     else html += '<p class="note">Даних на цей день немає.</p>';
     html += `<div class="chart">${stripHtml(day.halves, { nowMin, size: big ? 'lg' : 'md', labels: true })}${axisHtml(nowMin)}</div>`;
-    if (day.source === 'fact') html += chipsHtml(day.halves, nowMin);
+    if (day.source === 'fact' || day.source === 'last') html += chipsHtml(day.halves, nowMin);
     return `${html}</section>`;
   }
 
@@ -1357,20 +1377,32 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     let model = null;
     let today = null;
     let tomorrow = null;
+    let last = null;
+    // Announcements are the only sign of emergency outages here: YASNO's status is not readable from a page.
+    const emergency = SUSPENDS_SCHEDULE.test(state.json?.attention?.text || '');
     if (sched) {
       today = daySchedule(sched, c.now.ymd);
+      last = lastKnown((store.get(KEY.history, {}) || {})[placeKey()] || [], c.now.ymd, today.source === 'fact' ? today.halves : null, emergency);
+      if (last?.date === c.now.ymd) today = { source: 'last', halves: last.halves };
       tomorrow = daySchedule(sched, c.tomorrowYmd);
       model = periodModel(today, tomorrow, c.now.minutes);
     }
     // A snapshot opens with its own notice above everything else.
-    if (!c.live) html += noticesHtml(c);
-    html += heroHtml(model, c);
-    if (c.live) html += noticesHtml(c);
+    const hasSchedule = today?.source === 'fact' || today?.source === 'last';
+    if (!c.live) html += noticesHtml(c, hasSchedule);
+    html += heroHtml(model, c, emergency);
+    if (c.live) html += noticesHtml(c, hasSchedule);
     if (sched) {
       const nowMin = c.live ? c.now.minutes : null;
       const todayTitle = c.live ? 'Сьогодні' : capitalize(weekdayFmt.format(ymdToUtcDate(c.now.ymd)));
       const tomorrowTitle = c.live ? 'Завтра' : capitalize(weekdayFmt.format(ymdToUtcDate(c.tomorrowYmd)));
-      html += dayCardHtml(todayTitle, c.live ? dateLabel(c.now.ymd) : dayMonth(c.now.ymd), today, nowMin, true);
+      const own = last?.date === c.now.ymd;
+      html += dayCardHtml(todayTitle, c.live ? dateLabel(c.now.ymd) : dayMonth(c.now.ymd), today, nowMin, true,
+        own ? `${capitalize(operator())} більше не показує графік на сьогодні. Це остання версія, отримана о ${clock(last.recordedAt)}.` : '');
+      if (last && !own) {
+        html += dayCardHtml('Останній графік', dateLabel(last.date), { source: 'last', halves: last.halves }, null, false,
+          `${today.source === 'fact' ? 'Діють екстрені відключення, тому на сьогоднішній графік не покладайтеся.' : 'На сьогодні графіка немає.'} Так вимикали ${dayMonth(last.date)}, сьогодні може бути інакше.`);
+      }
       html += dayCardHtml(tomorrowTitle, c.live ? dateLabel(c.tomorrowYmd) : dayMonth(c.tomorrowYmd), tomorrow, null, false);
       if (sched.preset) html += weekCardHtml(sched.preset, c.live ? weekdayOfYmd(c.now.ymd) : 0, nowMin);
     }
