@@ -1254,11 +1254,14 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
         [`Графік отримано ${at}. Відтоді ${operator()} міг його змінити.`],
         region().site ? `<a class="btn btn--filled press" href="${region().site}" target="_blank" rel="noopener">Звірити із сайтом ДТЕК</a>` : '');
     }
-    const attention = state.json?.attention?.text;
-    if (attention) {
-      // Emergency outages suspend the schedule; the announcement is the only sign of them here.
-      const emergency = /екстрен/i.test(attention);
-      html += noticeHtml(emergency ? 'error' : '', 'info', `Повідомлення ${operator()}`, attention.split(/\n+/).map((s) => s.trim()));
+    // With a schedule on screen only lines about emergency outages add anything, as they suspend it;
+    // without one the whole text stays, as it may explain why.
+    const suspends = /екстрен|аварійн|не ді(є|ють)/i;
+    const hasSchedule = Boolean(state.json) && daySchedule(groupSchedule(state.json, state.group), c.now.ymd).source === 'fact';
+    const attention = String(state.json?.attention?.text || '').split('\n').map((s) => s.trim())
+      .filter((line) => line && (!hasSchedule || suspends.test(line)));
+    if (attention.length) {
+      html += noticeHtml(attention.some((line) => suspends.test(line)) ? 'error' : '', 'info', `Повідомлення ${operator()}`, attention);
     }
     return html;
   }
