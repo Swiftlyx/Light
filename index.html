@@ -7,9 +7,9 @@
 <meta name="theme-color" content="#FFF9ED" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130D" media="(prefers-color-scheme: dark)">
 <meta name="format-detection" content="telephone=no">
-<meta name="description" content="Графіки відключень світла для Києва й 20 областей: що зараз, сьогодні, завтра й на тиждень.">
+<meta name="description" content="Графіки відключень світла для Києва й 21 області: що зараз, сьогодні, завтра й на тиждень.">
 <meta property="og:title" content="Світло">
-<meta property="og:description" content="Графіки відключень світла для Києва й 20 областей: що зараз, сьогодні, завтра й на тиждень.">
+<meta property="og:description" content="Графіки відключень світла для Києва й 21 області: що зараз, сьогодні, завтра й на тиждень.">
 <title>Світло</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='14' fill='%23F6E47E'/%3E%3Cpath d='M27 6 13 27h9l-3 15 15-22h-9l2-14z' fill='%23201C00'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -392,6 +392,13 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 .chip__meta { color: var(--on-surface-variant); }
 .chip--now { border-color: transparent; background: var(--secondary-container); color: var(--on-secondary-container); }
 .chip--now .chip__meta { color: inherit; }
+/* Power wears the chart's yellow: a fill while it is on, an outline otherwise. */
+.chip[data-s="on"] { border-color: var(--primary); }
+.chip[data-s="on"] .icon { color: var(--primary); }
+.chip--now .icon { color: inherit; }
+.chip--now[data-s="on"] { border-color: transparent; background: var(--primary-fixed); color: var(--on-primary-fixed); }
+.chip--now[data-s="on"] .icon { color: inherit; }
+.chip--past[data-s] { border-color: var(--outline-variant); }
 .chip--past { color: var(--on-surface-variant); }
 .chip--past .icon { opacity: 0.6; }
 
@@ -661,6 +668,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     'kyiv-region': { title: 'Київщина', site: dtek('krem') },
     'dnipro': { title: 'Дніпропетровщина', site: dtek('dnem') },
     'odesa': { title: 'Одещина', site: dtek('oem') },
+    'vinnytsia': { title: 'Вінниччина' },
     'volyn': { title: 'Волинь' },
     'zhytomyr': { title: 'Житомирщина' },
     'zakarpattia': { title: 'Закарпаття' },
@@ -883,7 +891,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
 
   const LAST_KNOWN_DAYS = 7;
   const SUSPENDS_SCHEDULE = /екстрен|не ді(є|ють)/i;
-  const WORTH_SHOWING = /екстрен|аварійн|не ді(є|ють)/i;
+  const WORTH_SHOWING = /екстрен|аварі|знеструмлен|не ді(є|ють)/i;
   const hasOutages = (halves) => halves.some((s) => s === 'off' || s === 'maybe');
 
   // What to show when the operator hides today's schedule: its last version for today or, during emergency
@@ -1281,7 +1289,10 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     const attention = String(state.json?.attention?.text || '').split('\n').map((s) => s.trim())
       .filter((line) => line && (!hasSchedule || WORTH_SHOWING.test(line)));
     if (attention.length) {
-      html += noticeHtml(attention.some((line) => WORTH_SHOWING.test(line)) ? 'error' : '', 'info', `Повідомлення ${operator()}`, attention);
+      const emergency = SUSPENDS_SCHEDULE.test(attention.join('\n'));
+      // The mirror words it "Екстрені відключення. ...", which the title already says.
+      if (emergency) html += noticeHtml('error', 'info', 'Екстрені відключення', attention.map((line) => line.replace(/^Екстрені відключення\.\s*/, '')));
+      else html += noticeHtml('', 'info', `Повідомлення ${operator()}`, attention);
     }
     return html;
   }
@@ -1295,24 +1306,26 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     return html;
   }
 
+  // Text twin of the chart: every period with and without power, its times, length and relation to now.
   function chipsHtml(halves, nowMin) {
-    const items = runs(halves).filter((r) => r.state === 'off' || r.state === 'maybe');
-    if (!items.length) return '';
+    const items = runs(halves).filter((r) => r.state !== 'unknown');
+    // A day in one state is already described by its total.
+    if (items.length < 2) return '';
     const chips = items.map((r) => {
       const isNow = nowMin != null && nowMin >= r.from && nowMin < r.to;
       const isPast = nowMin != null && nowMin >= r.to;
       const dur = fmtDuration(r.to - r.from);
       let meta = dur;
       if (isNow) meta = `зараз · ще ${fmtDuration(r.to - nowMin)}`;
-      else if (isPast) meta = 'минуло';
+      else if (isPast) meta = `${dur} · минуло`;
       else if (nowMin != null) meta = `${dur} · через ${fmtDuration(r.from - nowMin)}`;
       const cls = ['chip'];
       if (isNow) cls.push('chip--now');
       if (isPast) cls.push('chip--past');
-      return `<span class="${cls.join(' ')}" data-s="${r.state}" role="listitem">${icon(STATE_ICON[r.state])}`
+      return `<span class="${cls.join(' ')}" data-s="${r.state}" role="listitem" aria-label="${esc(`${STATE_TEXT[r.state]}, ${rangeText(r)}, ${meta}`)}">${icon(STATE_ICON[r.state])}`
         + `<span class="chip__time">${rangeText(r)}</span><span class="chip__meta">${meta}</span></span>`;
     }).join('');
-    return `<div class="flow" role="list" aria-label="Відключення">${chips}</div>`;
+    return `<div class="flow" role="list" aria-label="Періоди зі світлом і без">${chips}</div>`;
   }
 
   function dayCardHtml(title, sub, day, nowMin, big, lastNote) {
