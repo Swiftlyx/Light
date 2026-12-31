@@ -387,6 +387,9 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
   white-space: nowrap;
 }
 .chip .icon { width: 18px; height: 18px; color: var(--on-surface-variant); }
+/* Without scripts nothing measures the chips, so they may wrap there. */
+.flow--wrap .chip, .no-js .chip { height: auto; min-height: 32px; padding-block: 5px; white-space: normal; }
+.chip__time { white-space: nowrap; }
 .chip[data-s="maybe"] .icon { color: var(--warning); }
 .chip__time { font-variant-numeric: tabular-nums; }
 .chip__meta { color: var(--on-surface-variant); }
@@ -1315,17 +1318,19 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       const isNow = nowMin != null && nowMin >= r.from && nowMin < r.to;
       const isPast = nowMin != null && nowMin >= r.to;
       const dur = fmtDuration(r.to - r.from);
-      let meta = dur;
-      if (isNow) meta = `зараз · ще ${fmtDuration(r.to - nowMin)}`;
-      else if (isPast) meta = `${dur} · минуло`;
-      else if (nowMin != null) meta = `${dur} · через ${fmtDuration(r.from - nowMin)}`;
+      // From the fullest wording to the shortest; fitChips picks one for the whole list.
+      let texts = [dur];
+      if (isNow) texts = [`зараз · ще ${fmtDuration(r.to - nowMin)}`];
+      else if (isPast) texts = [`${dur} · минуло`, dur];
+      else if (nowMin != null) texts = ['через', 'за'].map((word) => `${dur} · ${word} ${fmtDuration(r.from - nowMin)}`).concat(dur);
+      const meta = texts[0];
       const cls = ['chip'];
       if (isNow) cls.push('chip--now');
       if (isPast) cls.push('chip--past');
       return `<span class="${cls.join(' ')}" data-s="${r.state}" role="listitem" aria-label="${esc(`${STATE_TEXT[r.state]}, ${rangeText(r)}, ${meta}`)}">${icon(STATE_ICON[r.state])}`
-        + `<span class="chip__time">${rangeText(r)}</span><span class="chip__meta">${meta}</span></span>`;
+        + `<span class="chip__time">${rangeText(r)}</span><span class="chip__meta" data-texts="${esc(texts.join('|'))}">${meta}</span></span>`;
     }).join('');
-    return `<div class="flow" role="list" aria-label="Періоди зі світлом і без">${chips}</div>`;
+    return `<div class="flow flow--chips" role="list" aria-label="Періоди зі світлом і без">${chips}</div>`;
   }
 
   function dayCardHtml(title, sub, day, nowMin, big, lastNote) {
@@ -1574,6 +1579,7 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     }
     document.title = state.group ? `Світло · ${region().title}, ${groupLabel(state.group)}` : 'Світло';
     fitSubtitles();
+    fitChips();
     startWavy();
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   }
@@ -1650,6 +1656,23 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
       for (const v of variants) {
         el.textContent = v;
         if (el.scrollWidth <= el.clientWidth + 0.5) break;
+      }
+    }
+  }
+
+  // The fullest wording at which every period of a day fits on one line; wrapping is the last resort.
+  function fitChips() {
+    for (const flow of app.querySelectorAll('.flow--chips')) {
+      const metas = [...flow.querySelectorAll('.chip__meta')].map((el) => [el, el.dataset.texts.split('|')]);
+      const last = Math.max(...metas.map(([, texts]) => texts.length)) - 1;
+      flow.classList.remove('flow--wrap');
+      for (let level = 0; ; level++) {
+        for (const [el, texts] of metas) el.textContent = texts[Math.min(level, texts.length - 1)];
+        if ([...flow.children].every((chip) => chip.offsetWidth <= flow.clientWidth)) break;
+        if (level >= last) {
+          flow.classList.add('flow--wrap');
+          break;
+        }
       }
     }
   }
@@ -2026,7 +2049,10 @@ a { color: inherit; text-decoration: none; touch-action: manipulation; }
     hideTip();
     closeMenu(false);
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(fitSubtitles, 100);
+    resizeTimer = setTimeout(() => {
+      fitSubtitles();
+      fitChips();
+    }, 100);
   });
 
   function onVisible() {
